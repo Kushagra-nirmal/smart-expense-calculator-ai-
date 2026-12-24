@@ -1,6 +1,6 @@
 const jwt = require("jsonwebtoken");
 
-const JWT_SECRET = process.env.JWT_SECRET || (process.env.NODE_ENV !== "production" ? "development-only-secret" : "");
+const JWT_SECRET = process.env.JWT_SECRET || (process.env.NODE_ENV !== "production" ? "CHANGE_ME_DEV_ONLY_SECRET" : "");
 if (!JWT_SECRET && process.env.NODE_ENV === "production") {
     throw new Error("JWT_SECRET must be configured in production.");
 }
@@ -17,7 +17,7 @@ const authMiddleware = (req, res, next) => {
 
         const token = authHeader.split(" ")[1];
 
-        const decoded = jwt.verify(token, JWT_SECRET || "development-only-secret");
+        const decoded = jwt.verify(token, JWT_SECRET || "CHANGE_ME_DEV_ONLY_SECRET");
 
         req.user = decoded;
 

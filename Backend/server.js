@@ -5,6 +5,9 @@ const path = require("path");
 const fs = require("fs");
 
 dotenv.config();
+if (fs.existsSync(path.join(__dirname, ".env"))) {
+    dotenv.config({ path: path.join(__dirname, ".env") });
+}
 
 const connectDB = require("./config/db");
 const { getMongoConnected } = require("./models/dbAdapter");
@@ -26,7 +29,7 @@ if (process.env.NODE_ENV === "production" && allowedOrigins.length === 0) {
 }
 app.use(cors({
     origin: (origin, callback) => {
-        if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes(origin)) return callback(null, true);
+        if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes(origin) || allowedOrigins.includes("*")) return callback(null, true);
         return callback(new Error("Origin is not allowed by CORS"));
     },
     methods: ["GET", "POST", "PUT", "DELETE"],

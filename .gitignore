@@ -1,32 +1,18 @@
-# Dependencies
 node_modules/
-Backend/node_modules/
-Frontend/node_modules/
-
-# Production build
-Frontend/dist/
-
-# Environment files
-.env.local
-.env.*.local
+dist/
+build/
 .env
 .env.*
-*.env
-*.env.*
-!*.env.example
-!*.env.*.example
-Backend/.env
-Frontend/.env
-Frontend/.env.production
-
-# Logs
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-
-# Editor & OS files
+!.env.example
+*.apk
+*.aab
+*.exe
+*.db
+*.sqlite*
+Backend/data/*.json
+Frontend/android/app/build/
+Frontend/android/.gradle/
+Frontend/android/local.properties
+*.log
 .DS_Store
-Thumbs.db
-.vscode/
-.idea/
-.agents/
+__pycache__/

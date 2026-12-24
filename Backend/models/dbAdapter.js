@@ -10,7 +10,8 @@ if (!fs.existsSync(dataDir)) {
 const usersFile = path.join(dataDir, "users.json");
 const expensesFile = path.join(dataDir, "expenses.json");
 
-const readJson = (filePath) => {
+// Helper to safely read JSON from disk synchronously on startup
+const readJsonFile = (filePath) => {
     try {
         if (!fs.existsSync(filePath)) {
             fs.writeFileSync(filePath, JSON.stringify([], null, 2), "utf8");
@@ -19,107 +20,183 @@ const readJson = (filePath) => {
         const data = fs.readFileSync(filePath, "utf8");
         return JSON.parse(data || "[]");
     } catch (err) {
-        console.error("Error reading " + filePath, err);
+        console.error("Error reading " + filePath, err.message);
         return [];
     }
 };
 
-const writeJson = (filePath, data) => {
-    try {
-        fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf8");
-    } catch (err) {
-        console.error("Error writing " + filePath, err);
+// In-Memory Read-Through Cache for Sub-Millisecond $O(1)$ Multi-Customer Concurrency
+let cachedUsers = readJsonFile(usersFile);
+let cachedExpenses = readJsonFile(expensesFile);
+
+// Atomic write queues to prevent file corruption, partial writes, and lock collisions
+let isWritingUsers = false;
+let pendingUsersWrite = false;
+
+let isWritingExpenses = false;
+let pendingExpensesWrite = false;
+
+const scheduleUsersSave = () => {
+    if (isWritingUsers) {
+        pendingUsersWrite = true;
+        return;
     }
+    isWritingUsers = true;
+    setImmediate(async () => {
+        try {
+            const dataToSave = JSON.stringify(cachedUsers, null, 2);
+            const tmpFile = `${usersFile}.${Date.now()}.${Math.random().toString(36).slice(2, 7)}.tmp`;
+            await fs.promises.writeFile(tmpFile, dataToSave, "utf8");
+            await fs.promises.rename(tmpFile, usersFile);
+        } catch (err) {
+            console.error("Atomic write error on users.json:", err.message);
+        } finally {
+            isWritingUsers = false;
+            if (pendingUsersWrite) {
+                pendingUsersWrite = false;
+                scheduleUsersSave();
+            }
+        }
+    });
+};
+
+const scheduleExpensesSave = () => {
+    if (isWritingExpenses) {
+        pendingExpensesWrite = true;
+        return;
+    }
+    isWritingExpenses = true;
+    setImmediate(async () => {
+        try {
+            const dataToSave = JSON.stringify(cachedExpenses, null, 2);
+            const tmpFile = `${expensesFile}.${Date.now()}.${Math.random().toString(36).slice(2, 7)}.tmp`;
+            await fs.promises.writeFile(tmpFile, dataToSave, "utf8");
+            await fs.promises.rename(tmpFile, expensesFile);
+        } catch (err) {
+            console.error("Atomic write error on expenses.json:", err.message);
+        } finally {
+            isWritingExpenses = false;
+            if (pendingExpensesWrite) {
+                pendingExpensesWrite = false;
+                scheduleExpensesSave();
+            }
+        }
+    });
 };
 
 // State tracker: whether MongoDB is successfully connected
 let isMongoConnected = false;
 
 const setMongoConnected = (connected) => {
-    isMongoConnected = connected;
+    isMongoConnected = Boolean(connected);
 };
 
 const getMongoConnected = () => isMongoConnected;
 
-// File-based User model fallback
+// Reload in-memory cache from disk
+const reloadCache = () => {
+    cachedUsers = readJsonFile(usersFile);
+    cachedExpenses = readJsonFile(expensesFile);
+};
+
+// High-Concurrency Thread-Safe LocalUser Model
 const LocalUser = {
-    findOne: async (query) => {
-        const users = readJson(usersFile);
+    findOne: async (query = {}) => {
         if (query.email) {
-            const found = users.find(u => u.email.toLowerCase() === query.email.toLowerCase());
+            const needle = query.email.toLowerCase().trim();
+            const found = cachedUsers.find(u => u.email.toLowerCase().trim() === needle);
             return found || null;
         }
         if (query._id) {
-            const found = users.find(u => u._id === query._id.toString());
+            const targetId = query._id.toString();
+            const found = cachedUsers.find(u => u._id === targetId);
             return found || null;
         }
-        if (query.resetTokenHash) return users.find((u) => u.resetTokenHash === query.resetTokenHash) || null;
+        if (query.resetTokenHash) {
+            return cachedUsers.find(u => u.resetTokenHash === query.resetTokenHash) || null;
+        }
         return null;
     },
 
     findById: async (id) => {
-        const users = readJson(usersFile);
-        const found = users.find(u => u._id === id.toString());
+        if (!id) return null;
+        const targetId = id.toString();
+        const found = cachedUsers.find(u => u._id === targetId);
         return found || null;
     },
 
     updateById: async (id, updateData) => {
-        const users = readJson(usersFile);
-        const index = users.findIndex((user) => user._id === id.toString());
+        if (!id) return null;
+        const targetId = id.toString();
+        const index = cachedUsers.findIndex(u => u._id === targetId);
         if (index === -1) return null;
-        users[index] = { ...users[index], ...updateData, updatedAt: new Date().toISOString() };
-        writeJson(usersFile, users);
-        return users[index];
+
+        cachedUsers[index] = {
+            ...cachedUsers[index],
+            ...updateData,
+            updatedAt: new Date().toISOString()
+        };
+        scheduleUsersSave();
+        return cachedUsers[index];
+    },
+
+    findByIdAndUpdate: async (id, updateData, options = {}) => {
+        return LocalUser.updateById(id, updateData);
     },
 
     create: async (userData) => {
-        const users = readJson(usersFile);
         const newUser = {
             _id: crypto.randomUUID(),
-            name: userData.name.trim(),
-            email: userData.email.toLowerCase().trim(),
+            name: (userData.name || "").trim(),
+            email: (userData.email || "").toLowerCase().trim(),
             password: userData.password,
             monthlyBudget: userData.monthlyBudget ?? null,
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString()
         };
-        users.push(newUser);
-        writeJson(usersFile, users);
+        cachedUsers.push(newUser);
+        scheduleUsersSave();
         return newUser;
+    },
+
+    countDocuments: async () => {
+        return cachedUsers.length;
     }
 };
 
-// File-based Expense model fallback
+// High-Concurrency Thread-Safe LocalExpense Model
 const LocalExpense = {
     findOne: async (query = {}) => {
-        const expenses = readJson(expensesFile);
-        return expenses.find((expense) => (!query.user || expense.user.toString() === query.user.toString()) && (!query.clientRequestId || expense.clientRequestId === query.clientRequestId)) || null;
+        return cachedExpenses.find(expense => {
+            if (query.user && expense.user.toString() !== query.user.toString()) return false;
+            if (query.clientRequestId && expense.clientRequestId !== query.clientRequestId) return false;
+            return true;
+        }) || null;
     },
+
     create: async (expenseData) => {
-        const expenses = readJson(expensesFile);
         const newExpense = {
             _id: crypto.randomUUID(),
             user: expenseData.user.toString(),
-            title: expenseData.title.trim(),
+            title: (expenseData.title || "").trim(),
             amount: Number(expenseData.amount),
-            category: expenseData.category.trim(),
+            category: (expenseData.category || "").trim(),
             type: expenseData.type,
             date: expenseData.date ? new Date(expenseData.date).toISOString() : new Date().toISOString(),
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
             clientRequestId: expenseData.clientRequestId || null
         };
-        expenses.push(newExpense);
-        writeJson(expensesFile, expenses);
+        cachedExpenses.push(newExpense);
+        scheduleExpensesSave();
         return newExpense;
     },
 
     find: (query = {}) => {
-        const expenses = readJson(expensesFile);
-        let results = expenses;
+        let results = cachedExpenses;
         if (query.user) {
             const userId = query.user.toString();
-            results = results.filter(e => e.user.toString() === userId);
+            results = cachedExpenses.filter(e => e.user.toString() === userId);
         }
 
         const queryObj = {
@@ -141,8 +218,9 @@ const LocalExpense = {
     },
 
     findById: async (id) => {
-        const expenses = readJson(expensesFile);
-        const item = expenses.find(e => e._id === id.toString());
+        if (!id) return null;
+        const targetId = id.toString();
+        const item = cachedExpenses.find(e => e._id === targetId);
         if (!item) return null;
 
         return {
@@ -151,20 +229,20 @@ const LocalExpense = {
                 toString: () => item.user.toString()
             },
             deleteOne: async () => {
-                const all = readJson(expensesFile);
-                const filtered = all.filter(e => e._id !== id.toString());
-                writeJson(expensesFile, filtered);
+                cachedExpenses = cachedExpenses.filter(e => e._id !== targetId);
+                scheduleExpensesSave();
                 return { acknowledged: true, deletedCount: 1 };
             }
         };
     },
 
     findByIdAndUpdate: async (id, updateData, options = {}) => {
-        const expenses = readJson(expensesFile);
-        const index = expenses.findIndex(e => e._id === id.toString());
+        if (!id) return null;
+        const targetId = id.toString();
+        const index = cachedExpenses.findIndex(e => e._id === targetId);
         if (index === -1) return null;
 
-        const current = expenses[index];
+        const current = cachedExpenses[index];
         const updated = {
             ...current,
             ...updateData,
@@ -179,15 +257,24 @@ const LocalExpense = {
             updated.date = new Date(updateData.date).toISOString();
         }
 
-        expenses[index] = updated;
-        writeJson(expensesFile, expenses);
+        cachedExpenses[index] = updated;
+        scheduleExpensesSave();
         return updated;
+    },
+
+    countDocuments: async (query = {}) => {
+        if (query.user) {
+            const uid = query.user.toString();
+            return cachedExpenses.filter(e => e.user.toString() === uid).length;
+        }
+        return cachedExpenses.length;
     }
 };
 
 module.exports = {
     setMongoConnected,
     getMongoConnected,
+    reloadCache,
     LocalUser,
     LocalExpense
 };

@@ -3,7 +3,7 @@ const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
 const crypto = require("crypto");
 
-const JWT_SECRET = process.env.JWT_SECRET || (process.env.NODE_ENV !== "production" ? "development-only-secret" : "");
+const JWT_SECRET = process.env.JWT_SECRET || (process.env.NODE_ENV !== "production" ? "CHANGE_ME_DEV_ONLY_SECRET" : "");
 if (!JWT_SECRET && process.env.NODE_ENV === "production") {
     throw new Error("JWT_SECRET must be configured in production.");
 }
