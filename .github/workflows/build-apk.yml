@@ -1,61 +1,37 @@
 name: Build Android APK
-
 on:
-  workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
-
+    branches: [main]
+  workflow_dispatch:
 jobs:
-  build-apk:
-    name: Build Android APK
+  build:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          distribution: "temurin"
-          java-version: "17"
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Frontend/package-lock.json
+      - uses: actions/setup-java@v4
         with:
-          node-version: "20"
-          cache: "npm"
-
-      - name: Install Root & Backend Dependencies
+          distribution: temurin
+          java-version: 21
+      - name: Install frontend deps
+        working-directory: Frontend
+        run: npm ci
+      - name: Build web bundle
+        working-directory: Frontend
+        run: npm run build
+      - name: Add Android platform (repo me android/ folder nahi hai)
+        working-directory: Frontend
         run: |
-          npm --prefix Backend install --omit=dev
-
-      - name: Install Frontend Dependencies & Build Bundle
-        run: |
-          npm --prefix Frontend install
-          npm --prefix Frontend run build
-
-      - name: Sync Capacitor Android
-        working-directory: ./Frontend
-        run: |
+          if [ ! -d android ]; then npx cap add android; fi
           npx cap sync android
-
-      - name: Make Gradle Executable
-        working-directory: ./Frontend/android
-        run: chmod +x gradlew
-
-      - name: Build Debug APK with Gradle
-        working-directory: ./Frontend/android
-        run: ./gradlew assembleDebug --stacktrace
-
-      - name: Upload Debug APK Artifact
-        uses: actions/upload-artifact@v4
+      - name: Build debug APK
+        working-directory: Frontend/android
+        run: ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
         with:
-          name: SmartExpenseTrackerAI-Android-APK
+          name: Smart-Expense-Tracker-AI-debug-apk
           path: Frontend/android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
