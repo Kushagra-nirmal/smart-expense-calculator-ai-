@@ -23,14 +23,14 @@ jobs:
       - name: Build web bundle
         working-directory: Frontend
         run: npm run build
-      - name: Add Android platform (repo me android/ folder nahi hai)
+      - name: Add Android platform
         working-directory: Frontend
         run: |
           if [ ! -d android ]; then npx cap add android; fi
           npx cap sync android
       - name: Build debug APK
         working-directory: Frontend/android
-        run: ./gradlew assembleDebug
+        run: chmod +x ./gradlew && ./gradlew assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: Smart-Expense-Tracker-AI-debug-apk
