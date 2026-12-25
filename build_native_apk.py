@@ -14,7 +14,7 @@ OUTPUT_APK_WEB = os.path.join(FRONTEND_DIST, "Smart-Expense-Tracker-AI.apk")
 BASE_TEMPLATE_APK = os.path.join(BASE_DIR, "Smart-Expense-Tracker-AI.apk")
 JARSIGNER = r"C:\Users\01234\.antigravity-ide\extensions\redhat.java-1.57.0-win32-x64\jre\25.0.4.1-win32-x86_64\bin\jarsigner.exe"
 KEYSTORE_PATH = r"c:\Users\01234\Downloads\production-grade-agentic-system-master\supportai-release.keystore"
-KEYSTORE_PASS = "supportai123"
+KEYSTORE_PASS = os.environ.get("KEYSTORE_PASS", "")  # set in environment, never commit
 KEY_ALIAS = "supportai"
 
 def build_apk():
